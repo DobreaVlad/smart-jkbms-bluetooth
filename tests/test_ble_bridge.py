@@ -15,6 +15,11 @@ spec.loader.exec_module(bridge)
 
 
 class BleTests(unittest.TestCase):
+    def test_automatic_read_refresh_is_opt_in(self):
+        self.assertFalse(bridge.automatic_read_refresh_enabled({}))
+        self.assertFalse(bridge.automatic_read_refresh_enabled({"periodic_settings_refresh": False}))
+        self.assertTrue(bridge.automatic_read_refresh_enabled({"periodic_settings_refresh": True}))
+
     def test_addresses_normalized(self):
         self.assertEqual(
             bridge.addresses("c8:47:80:1a:27:12, C8:47:80:1A:27:12,foo"),

@@ -29,6 +29,7 @@ options:
   bms_addresses: ""
   connection_probe_seconds: 15
   persistent_connections: true
+  periodic_settings_refresh: false
   allow_parameter_changes: false
   adapter_reset_on_start: false
   mqtt_enabled: true
@@ -53,6 +54,7 @@ schema:
   bms_addresses: str?
   connection_probe_seconds: int(5,60)
   persistent_connections: bool
+  periodic_settings_refresh: bool
   allow_parameter_changes: bool
   adapter_reset_on_start: bool
   mqtt_enabled: bool

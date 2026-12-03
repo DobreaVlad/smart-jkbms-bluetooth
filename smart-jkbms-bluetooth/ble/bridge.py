@@ -93,6 +93,16 @@ def options() -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def automatic_read_refresh_enabled(cfg: dict[str, Any]) -> bool:
+    """Whether background settings/stream refresh requests are allowed.
+
+    Startup reads and explicit control-service refreshes remain available when
+    this is disabled. JK-BMS units that beep on every 0x96 request can opt out
+    persistently through the add-on configuration.
+    """
+    return bool(cfg.get("periodic_settings_refresh", False))
+
+
 def scan_kwargs(adapter: str) -> dict[str, Any]:
     return {} if adapter == "auto" else {"bluez": {"adapter": adapter}}
 
@@ -505,7 +515,7 @@ async def probe(address: str, cfg: dict[str, Any], device: BLEDevice, *, persist
                                 if not command.future.done():
                                     command.future.set_exception(exc)
                         if (time.monotonic()-last_settings_read>=120 and
-                            bool(cfg.get("read_only_requests",True))):
+                            automatic_read_refresh_enabled(cfg)):
                             try:
                                 sent=await send_read_handshake(
                                     "periodic_settings_refresh",(0x96,))
@@ -524,7 +534,7 @@ async def probe(address: str, cfg: dict[str, Any], device: BLEDevice, *, persist
                             break
                         if (
                             age > 45 and not stream["refresh_sent"]
-                            and bool(cfg.get("read_only_requests", True))
+                            and automatic_read_refresh_enabled(cfg)
                         ):
                             stream["refresh_sent"] = True
                             await forward("stream_refresh", address=address,

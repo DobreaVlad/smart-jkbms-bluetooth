@@ -101,7 +101,7 @@ For troubleshooting, the logs report `hybrid_routes` with the number of BMSs on 
 | `local_bms_addresses` / `proxy_bms_addresses` | Only these two fields are needed for BMS MAC addresses in `hybrid` mode; each MAC goes into one list. |
 | `bluetooth_adapter` | `auto` (recommended) or a specific `hci0`–`hci3` in local mode. |
 | `persistent_connections` | Keep sessions connected and reconnect automatically (recommended). |
-| `periodic_settings_refresh` | Allow background `0x96` settings/stream refresh requests. Disabled by default because some JK-BMS units beep on each request. Startup and manual refreshes remain available. |
+| `periodic_settings_refresh` | Allow the background `0x96` settings refresh once every 24 hours. Disabled values prevent automatic requests; startup and manual refreshes remain available. |
 | `mqtt_host` / `mqtt_port` | Usually `core-mosquitto` / `1883`. |
 | `mqtt_username` / `mqtt_password` | Your MQTT broker login. |
 | `allow_parameter_changes` | Master permission to modify BMS settings; **off by default**. |

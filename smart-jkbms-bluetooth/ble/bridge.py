@@ -100,7 +100,17 @@ def automatic_read_refresh_enabled(cfg: dict[str, Any]) -> bool:
     this is disabled. JK-BMS units that beep on every 0x96 request can opt out
     persistently through the add-on configuration.
     """
-    return bool(cfg.get("periodic_settings_refresh", False))
+    return automatic_read_refresh_interval(cfg) > 0
+
+
+def automatic_read_refresh_interval(cfg: dict[str, Any]) -> int:
+    """Return the settings refresh period in seconds, or zero when disabled."""
+    if not bool(cfg.get("periodic_settings_refresh", False)):
+        return 0
+    # JK-BMS units that beep on every 0x96 request should only be refreshed
+    # occasionally. Keep the existing boolean option compatible while making
+    # its enabled cadence 24 hours instead of the former two-minute interval.
+    return 24 * 60 * 60
 
 
 def scan_kwargs(adapter: str) -> dict[str, Any]:
@@ -514,8 +524,9 @@ async def probe(address: str, cfg: dict[str, Any], device: BLEDevice, *, persist
                             except Exception as exc:
                                 if not command.future.done():
                                     command.future.set_exception(exc)
-                        if (time.monotonic()-last_settings_read>=120 and
-                            automatic_read_refresh_enabled(cfg)):
+                        refresh_interval = automatic_read_refresh_interval(cfg)
+                        if (refresh_interval > 0 and
+                            time.monotonic()-last_settings_read >= refresh_interval):
                             try:
                                 sent=await send_read_handshake(
                                     "periodic_settings_refresh",(0x96,))

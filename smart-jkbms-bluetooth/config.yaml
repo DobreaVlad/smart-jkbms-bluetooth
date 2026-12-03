@@ -29,7 +29,7 @@ options:
   bms_addresses: ""
   connection_probe_seconds: 15
   persistent_connections: true
-  periodic_settings_refresh: false
+  periodic_settings_refresh: true
   allow_parameter_changes: false
   adapter_reset_on_start: false
   mqtt_enabled: true

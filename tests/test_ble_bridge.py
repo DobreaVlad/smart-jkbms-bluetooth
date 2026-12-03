@@ -19,6 +19,10 @@ class BleTests(unittest.TestCase):
         self.assertFalse(bridge.automatic_read_refresh_enabled({}))
         self.assertFalse(bridge.automatic_read_refresh_enabled({"periodic_settings_refresh": False}))
         self.assertTrue(bridge.automatic_read_refresh_enabled({"periodic_settings_refresh": True}))
+        self.assertEqual(
+            bridge.automatic_read_refresh_interval({"periodic_settings_refresh": True}),
+            24 * 60 * 60,
+        )
 
     def test_addresses_normalized(self):
         self.assertEqual(

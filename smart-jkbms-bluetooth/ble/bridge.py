@@ -7,10 +7,12 @@ Node-RED. Sends only approved 0x97/0x96 read requests. Measurement parsing is do
 from __future__ import annotations
 
 import asyncio
+import http.client
 import json
 import logging
 import os
 import re
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -26,6 +28,9 @@ from parameters import build_write
 from proxy import ble_classes, proxy_enabled, proxy_session
 
 LOG = logging.getLogger("smart_jkbms_ble")
+LOCAL_EVENT_URL = "http://127.0.0.1:1895/internal/ble/events"
+_EVENT_HTTP = threading.local()
+_EVENT_IDLE_LIMIT = 2.0
 BLE_SCAN_LOCK = asyncio.Lock()  # Serialize discovery windows; never GATT sessions.
 FFE1 = "0000ffe1-0000-1000-8000-00805f9b34fb"
 MAC_PATTERN = re.compile(r"^[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}$")
@@ -56,29 +61,51 @@ def build_read_command(command: int) -> bytes:
 
 
 
+def _post_local_event(body: bytes, headers: dict[str, str]) -> int:
+    """Reuse a dedicated loopback socket per executor thread; never replay a POST."""
+    connection = getattr(_EVENT_HTTP, "connection", None)
+    if connection is not None and time.monotonic() - _EVENT_HTTP.last_used >= _EVENT_IDLE_LIMIT:
+        connection.close()
+        connection = None
+    if connection is None:
+        connection = http.client.HTTPConnection("127.0.0.1", 1895, timeout=3)
+        _EVENT_HTTP.connection = connection
+    try:
+        connection.request("POST", "/internal/ble/events", body=body, headers=headers)
+        response = connection.getresponse()
+        # Node-RED replies with a short local response. Drain it before reuse.
+        response.read()
+        _EVENT_HTTP.last_used = time.monotonic()
+        return response.status
+    except (http.client.HTTPException, OSError):
+        connection.close()
+        _EVENT_HTTP.connection = None
+        raise
+
+
 def emit(event_type: str, **data: Any) -> bool:
     event = {"type": event_type, "time": time.time(), **data}
-    url = os.environ.get("BLE_BRIDGE_ENDPOINT", "http://127.0.0.1:1895/internal/ble/events")
+    url = os.environ.get("BLE_BRIDGE_ENDPOINT", LOCAL_EVENT_URL)
     token = os.environ.get("BLE_BRIDGE_TOKEN", "")
     if not token:
         LOG.error("Missing internal bridge token")
         return False
     body = json.dumps(event, separators=(",", ":")).encode("utf-8")
-    request = urllib.request.Request(
-        url,
-        data=body,
-        headers={"Content-Type": "application/json", "X-BLE-Bridge-Token": token},
-        method="POST",
-    )
+    headers = {"Content-Type": "application/json", "X-BLE-Bridge-Token": token}
     try:
-        with urllib.request.urlopen(request, timeout=3) as response:
-            if response.status not in (200, 202, 204):
-                LOG.warning("Node-RED bridge response status: %d", response.status)
-                return False
+        if url == LOCAL_EVENT_URL:
+            status = _post_local_event(body, headers)
+        else:
+            request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+            with urllib.request.urlopen(request, timeout=3) as response:
+                status = response.status
+        if status not in (200, 202, 204):
+            LOG.warning("Node-RED bridge response status: %d", status)
+            return False
         if event_type not in {"raw_notification", "unrecognized_at"}:
             LOG.info("BLE event: %s", json.dumps(event, ensure_ascii=False))
         return True
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
         if event_type != "bridge_start":
             LOG.warning("Node-RED event forwarding failed: %s", exc)
         return False

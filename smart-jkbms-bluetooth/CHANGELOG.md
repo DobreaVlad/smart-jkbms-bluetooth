@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.17 — Reuse internal telemetry connections
+
+- Reuse local connections between the BLE bridge, Node-RED and MQTT telemetry ingestion.
+- Keep battery commands, alarms and configured publication intervals unchanged.
+- Upgrade the stock Node-RED telemetry node without replacing customized nodes.
+
 ## 0.3.14 — Hybrid startup sequencing and proxy discovery diagnostics (test)
 
 - Wait up to ten seconds for initial ESPHome scanner registration in hybrid mode.

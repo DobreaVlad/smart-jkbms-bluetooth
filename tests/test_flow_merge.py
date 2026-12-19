@@ -47,6 +47,25 @@ class FlowMigrationTests(unittest.TestCase):
             found=next(n for n in json.loads(file.read_text()) if n["id"]==current["id"])
             self.assertEqual(found["func"],expected)
 
+    def test_keepalive_migrates_stock_telemetry_only(self):
+        for custom in (False,True):
+            with self.subTest(custom=custom), tempfile.TemporaryDirectory() as td:
+                arr=stock()
+                target=next(n for n in arr if n["id"]=="b200000000000003")
+                target["persist"]=False
+                target["x"]=123
+                if custom:
+                    target["url"]="http://127.0.0.1:12345/custom"
+                file=Path(td)/"flows.json"
+                file.write_text(json.dumps(arr))
+                mod.merge(file,*PACKAGED)
+                found=next(n for n in json.loads(file.read_text()) if n["id"]==target["id"])
+                self.assertEqual(found["persist"],not custom)
+                self.assertEqual(found["x"],123)
+                self.assertEqual(found["url"],target["url"])
+                self.assertEqual(len(list(Path(td).glob("*.bak"))),0 if custom else 1)
+                self.assertEqual(mod.merge(file,*PACKAGED),0)
+
     def test_fresh_install_has_only_essential_nodes(self):
         with tempfile.TemporaryDirectory() as td:
             file=Path(td)/"flows.json"

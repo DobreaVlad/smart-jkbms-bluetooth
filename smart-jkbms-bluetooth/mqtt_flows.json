@@ -38,7 +38,7 @@
     "paytoqs": "ignore",
     "url": "",
     "tls": "",
-    "persist": false,
+    "persist": true,
     "proxy": "",
     "insecureHTTPParser": false,
     "authType": "",

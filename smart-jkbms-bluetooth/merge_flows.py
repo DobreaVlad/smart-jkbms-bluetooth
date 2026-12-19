@@ -92,6 +92,20 @@ def update_stock_functions(
             else:
                 print("[WARN] Custom MQTT forwarder retained unchanged; "
                       "cannot guarantee current diagnostic data until manual review")
+    # Enable persistent connections only on the unmodified stock telemetry node.
+    # Visual layout changes don't affect transport; all other customizations are preserved.
+    request_id="b200000000000003"
+    current=current_by_id.get(request_id)
+    wanted=packaged_by_id.get(request_id)
+    if isinstance(current,dict) and isinstance(wanted,dict) and wanted.get("persist") is True:
+        def transport(node):
+            return {k:v for k,v in node.items() if k not in ("x","y")}
+        before=transport(current)
+        desired=transport(wanted)
+        if before==dict(desired,persist=False):
+            current["persist"]=True
+            updated+=1
+            print("[INFO] Stock MQTT telemetry node now reuses loopback connections")
     return updated
 
 

@@ -185,7 +185,24 @@ class ControlService:
 
     async def handle(self, reader: asyncio.StreamReader,
                      writer: asyncio.StreamWriter) -> None:
+        # Keep only successful MQTT telemetry requests alive, never /control.
+        try:
+            for index in range(128):
+                if not await self._handle_request(reader, writer, index=index):
+                    break
+        except ConnectionError:
+            pass
+        finally:
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except ConnectionError:
+                pass
+
+    async def _handle_request(self, reader: asyncio.StreamReader,
+                              writer: asyncio.StreamWriter, *, index: int) -> bool:
         status = 500
+        keep_alive = False
         body: dict[str, Any] = {"error":"internal_error"}
         try:
             request = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 4)
@@ -193,12 +210,16 @@ class ControlService:
                 status, body = 413, {"error":"headers_too_long"}
             else:
                 lines = request.decode("latin-1").split("\r\n")
-                method, path, *_ = lines[0].split()
+                method, path, *version = lines[0].split()
                 headers = {}
+                duplicate_length = False
                 for line in lines[1:]:
                     if ":" in line:
                         name, value = line.split(":", 1)
-                        headers[name.strip().lower()] = value.strip()
+                        name = name.strip().lower()
+                        if name == "content-length" and name in headers:
+                            duplicate_length = True
+                        headers[name] = value.strip()
                 token = os.environ.get("BLE_BRIDGE_TOKEN","")
                 if not token or not hmac.compare_digest(
                     headers.get("x-ble-bridge-token",""), token
@@ -208,6 +229,8 @@ class ControlService:
                     status, body = 404, {"error":"not_found"}
                 elif not headers.get("content-type","").startswith("application/json"):
                     status, body = 415, {"error":"expected_json"}
+                elif path == "/mqtt" and (duplicate_length or "transfer-encoding" in headers):
+                    status, body = 400, {"error":"ambiguous_request_framing"}
                 else:
                     length = int(headers.get("content-length","0"))
                     if not 0 < length <= (16384 if path == "/mqtt" else 2048):
@@ -220,30 +243,36 @@ class ControlService:
                                 status, body = 503, {"error":"mqtt_not_configured"}
                             elif self.mqtt_sink.ingest(payload):
                                 status, body = 202, {"ok":True}
+                                keep_alive = (index < 127 and version == ["HTTP/1.1"] and
+                                              headers.get("connection","").lower() == "keep-alive")
                             else:
                                 status, body = 422, {"error":"rejected_invalid_mqtt_event"}
                         else:
                             status, body = await self.dispatch(payload)
-        except (ValueError, json.JSONDecodeError, asyncio.IncompleteReadError,
-                asyncio.LimitOverrunError, asyncio.TimeoutError) as exc:
+        except asyncio.IncompleteReadError as exc:
+            if index > 0 and not exc.partial:
+                return False
+            status, body = 400, {"error":"bad_request"}
+        except asyncio.TimeoutError:
+            if index > 0:
+                return False
+            status, body = 400, {"error":"bad_request"}
+        except (ValueError, asyncio.LimitOverrunError):
             status, body = 400, {"error":"bad_request"}
         except Exception:
             LOG.exception("Control endpoint internal error")
-        finally:
-            data = json.dumps(body, separators=(",",":")).encode("utf-8")
-            reason = {202:"Accepted",400:"Bad Request",401:"Unauthorized",
-                      403:"Forbidden",404:"Not Found",409:"Conflict",
-                      413:"Payload Too Large",415:"Unsupported Media Type",
-                      422:"Unprocessable Entity",
-                      429:"Too Many Requests",500:"Internal Server Error",
-                      503:"Service Unavailable",504:"Gateway Timeout"}.get(status,"Error")
-            writer.write((
-                f"HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\n"
-                f"Content-Length: {len(data)}\r\nConnection: close\r\n"
-                "Cache-Control: no-store\r\n\r\n"
-            ).encode("ascii")+data)
-            try:
-                await writer.drain()
-            finally:
-                writer.close()
-                await writer.wait_closed()
+        data = json.dumps(body, separators=(",",":")).encode("utf-8")
+        reason = {202:"Accepted",400:"Bad Request",401:"Unauthorized",
+                  403:"Forbidden",404:"Not Found",409:"Conflict",
+                  413:"Payload Too Large",415:"Unsupported Media Type",
+                  422:"Unprocessable Entity",
+                  429:"Too Many Requests",500:"Internal Server Error",
+                  503:"Service Unavailable",504:"Gateway Timeout"}.get(status,"Error")
+        connection = "keep-alive" if keep_alive else "close"
+        writer.write((
+            f"HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\n"
+            f"Content-Length: {len(data)}\r\nConnection: {connection}\r\n"
+            "Cache-Control: no-store\r\n\r\n"
+        ).encode("ascii")+data)
+        await writer.drain()
+        return keep_alive

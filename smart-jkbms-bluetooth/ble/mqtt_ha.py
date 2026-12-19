@@ -383,6 +383,10 @@ class HomeAssistantMQTT:
         self.loop:asyncio.AbstractEventLoop|None=None
         self.last_mqtt_error=0.0
         self.online_cache:dict[str,bool]={}
+        self.telemetry_publish_seconds=int(cfg.get("telemetry_publish_seconds",0))
+        self.last_telemetry_publish:dict[str,float]={}
+        self.last_published_alarm:dict[str,tuple[Any,...]]={}
+
 
     def base(self,mac:str)->str:
         return f"{self.prefix}/{short_id(mac)}"
@@ -401,6 +405,9 @@ class HomeAssistantMQTT:
         # TypeError and prevents HA discovery completely.
         with self._lock:
             self.connected = reason_code == 0
+            self.online_cache.clear()
+            self.last_telemetry_publish.clear()
+            self.last_published_alarm.clear()
             if not self.connected:
                 LOG.warning("MQTT broker refused connection: %s (check credentials/ACL)",
                             reason_code)
@@ -1032,6 +1039,23 @@ class HomeAssistantMQTT:
                     self.permission[mac]=False
                     self.emit(mac,"write_permission/state","OFF")
 
+    def _publish_live(self,mac:str)->None:
+        if not self.connected:
+            return
+        now=time.monotonic()
+        snapshot=self.state[mac]
+        alarm=tuple(snapshot.get(key) for key in
+                    ("alarm_active","alarm_text","error_mask","emergency_active"))
+        previous=self.last_telemetry_publish.get(mac)
+        if (previous is not None and
+            now-previous<self.telemetry_publish_seconds and
+            self.last_published_alarm.get(mac)==alarm):
+            return
+        self.emit(mac,"state",self.full_state(mac))
+        self._temps_available(mac,snapshot)
+        self.last_telemetry_publish[mac]=now
+        self.last_published_alarm[mac]=alarm
+
     def ingest(self,data:Any)->bool:
         if not self.enabled:return False
         if not isinstance(data,dict):return False
@@ -1061,10 +1085,10 @@ class HomeAssistantMQTT:
                         f"cell_{index:02d}_v" for index in range(1,33)}).union({
                         "cell_delta_v","cell_min_number","cell_max_number"}))):
                     self.discover(mac,decoded["cell_count"])
-                self.emit(mac,"state",self.full_state(mac))
-                self._temps_available(mac,decoded)
-                self.emit(mac,"availability","online")
-                self.online_cache[mac]=True
+                self._publish_live(mac)
+                if self.connected and self.online_cache.get(mac) is not True:
+                    self.emit(mac,"availability","online")
+                    self.online_cache[mac]=True
 
                 return True
             if kind=="frame" and data.get("frame_type") in (1,2,3):
@@ -1081,7 +1105,7 @@ class HomeAssistantMQTT:
                             self.state[mac].update(new)
                             if "total_runtime_formatted" not in self.discovered_readable.get(mac,set()):
                                 self.discover(mac,max(16,self.discovered_cells.get(mac,16)))
-                            self.emit(mac,"state",self.full_state(mac))
+                            self._publish_live(mac)
                     return True
                 if frame_type==1:
                     parsed=parse_settings(raw)
@@ -1109,6 +1133,8 @@ class HomeAssistantMQTT:
             if kind=="lifecycle" and data.get("event") in ("disconnected","stream_stale"):
                 self.emit(mac,"availability","offline")
                 self.last_data.pop(mac,None)
+                self.last_telemetry_publish.pop(mac,None)
+                self.last_published_alarm.pop(mac,None)
                 self.info_confirmed.discard(mac)
                 self.last_confirmed.pop(mac,None)
                 self.settings.pop(mac,None)

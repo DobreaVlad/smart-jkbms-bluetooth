@@ -78,6 +78,36 @@ class MQTTTests(unittest.TestCase):
         m.connected=True
         return m,c
 
+    def test_five_second_telemetry_limit_keeps_alarms_and_two_banks_independent(self):
+        client=FakeClient()
+        publisher=HomeAssistantMQTT({"telemetry_publish_seconds":5},[A,B],client=client)
+        publisher.connected=True
+        def emit_at(now, address, error_mask=0):
+            frame=sample_data(address)
+            frame["data"]["error_mask"]=error_mask
+            with patch("mqtt_ha.time.monotonic",return_value=now):
+                self.assertTrue(publisher.ingest(frame))
+        def counts(bank):
+            return sum(topic==publisher.base(bank)+"/state" for topic,*_ in client.published)
+        emit_at(100,A)
+        emit_at(101,B)
+        emit_at(102,A)
+        emit_at(104,B)
+        self.assertEqual((counts(A),counts(B)),(1,1))
+        self.assertEqual(publisher.last_data[A],102)
+        emit_at(105,A)
+        emit_at(106,B)
+        self.assertEqual((counts(A),counts(B)),(2,2))
+        emit_at(106,A,1)
+        self.assertEqual(counts(A),3)
+        emit_at(107,A,1)
+        self.assertEqual(counts(A),3)
+        emit_at(108,A,0)
+        self.assertEqual(counts(A),4)
+        self.assertTrue(publisher.ingest({"kind":"lifecycle","event":"disconnected","address":A}))
+        emit_at(109,A)
+        self.assertEqual(counts(A),5)
+
     def test_three_or_more_configured_bms_keep_independent_mqtt_devices(self):
         third = "C8:47:80:1A:30:03"
         client = FakeClient()
